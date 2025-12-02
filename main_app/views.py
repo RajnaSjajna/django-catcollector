@@ -1,9 +1,56 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import generics
+from rest_framework import generics, status, permissions
+from rest_framework_simplejwt.tokens import RefreshToken
+from django.contrib.auth import authenticate
+from django.contrib.auth.models import User
 from .models import Cat, Feeding, Toy
-from .serializers import CatSerializer, FeedingSerializer, ToySerializer
+from .serializers import CatSerializer, FeedingSerializer, ToySerializer, UserSerializer
 
+
+class CreateUserView(generics.CreateAPIView):
+    queryset = User.objects.all()
+    serializer_class = UserSerializer
+
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        user = User.objects.get(username=response.data['username'])
+        refresh = RefreshToken.for_user(user)
+        return Response({
+            'refresh': str(refresh),
+            'access': str(refresh.access_token),
+            'user': response.data
+    })
+
+# User Login
+class LoginView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        username = request.data.get('username')
+        password = request.data.get('password')
+        user = authenticate(username=username, password=password)
+        if user:
+            refresh = RefreshToken.for_user(user)
+            return Response({
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+                'user': UserSerializer(user).data
+                })
+        return Response({'error': 'Invalid Credentials'}, status=status.HTTP_401_UNAUTHORIZED)
+
+# User Verification
+class VerifyUserView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = User.objects.get(username=request.user)  # Fetch user profile
+        refresh = RefreshToken.for_user(request.user)  # Generate new refresh token
+        return Response({
+        'refresh': str(refresh),
+        'access': str(refresh.access_token),
+        'user': UserSerializer(user).data
+    })
 
 class Home(APIView):
     def get(self, request):
@@ -14,6 +61,7 @@ class Home(APIView):
 class CatList(generics.ListCreateAPIView):
     queryset = Cat.objects.all()
     serializer_class = CatSerializer
+    permission_classes = [permissions.IsAuthenticated]
 
 class CatDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Cat.objects.all()
@@ -33,7 +81,6 @@ class CatDetail(generics.RetrieveUpdateDestroyAPIView):
             'cat': serializer.data,
             'toys_not_associated': toys_serializer.data
     })
-
 
 class FeedingListCreate(generics.ListCreateAPIView):
     serializer_class = FeedingSerializer
@@ -70,9 +117,14 @@ class AddToyToCat(APIView):
         cat = Cat.objects.get(id=cat_id)
         toy = Toy.objects.get(id=toy_id)
         cat.toys.add(toy)
-        
+
         return Response({'message': f'Toy {toy.name} added to Cat {cat.name}'})
 
+class RemoveToyFromCat(APIView):
+    def post(self, request, cat_id, toy_id):
+        cat = Cat.objects.get(id=cat_id)
+        toy = Toy.objects.get(id=toy_id)
+        cat.toys.remove(toy)
 
-
+        return Response({'message': f'Toy {toy.name} removed to Cat {cat.name}'})
 
